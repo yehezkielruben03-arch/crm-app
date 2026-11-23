@@ -343,6 +343,24 @@ class RfqNoteSecurityTest extends TestCase
         $this->assertStringContainsString('<div class="pdf-rich-text">', $pdfHtml);
         $this->assertStringContainsString('<b>Interface: HDMI 2 Ports', $pdfHtml);
         $this->assertStringContainsString('color:#dc2626', $pdfHtml);
+
+        // 8. Empty styled tags (e.g. created by rich-text editors during backspace) must not throw DOM fragment exceptions
+        $emptyStyledItalic = '<span style="font-style: italic;"></span>';
+        $normalizedItalic = RfqNoteHelper::normalizeStylesWithDom($emptyStyledItalic);
+        $this->assertSame('<span></span>', $normalizedItalic);
+
+        $emptyStyledBold = '<span style="font-weight: bold;"></span>';
+        $normalizedBold = RfqNoteHelper::normalizeStylesWithDom($emptyStyledBold);
+        $this->assertSame('<span></span>', $normalizedBold);
+
+        $emptyCombined = '<span style="font-style: italic; font-weight: bold; text-decoration: underline line-through;"></span>';
+        $normalizedCombined = RfqNoteHelper::normalizeStylesWithDom($emptyCombined);
+        $this->assertSame('<span></span>', $normalizedCombined);
+
+        $mixedWithEmpty = '<p>Normal text <span style="font-style: italic;"></span><i>Real Italic</i></p>';
+        $sanitizedMixed = RfqNoteHelper::sanitize($mixedWithEmpty);
+        $this->assertStringContainsString('Normal text', $sanitizedMixed);
+        $this->assertStringContainsString('<i>Real Italic</i>', $sanitizedMixed);
     }
 
     public function test_chromium_contenteditable_div_line_breaks_are_preserved_in_specs_and_notes(): void

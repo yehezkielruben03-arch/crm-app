@@ -355,35 +355,44 @@ class RfqNoteHelper
             }
 
             if ($needsBold || $needsItalic || $needsUnderline || $needsStrike) {
-                $frag = $dom->createDocumentFragment();
-                while ($node->firstChild) {
-                    $frag->appendChild($node->firstChild);
-                }
+                if ($node->hasChildNodes()) {
+                    $frag = $dom->createDocumentFragment();
+                    while ($node->firstChild) {
+                        $frag->appendChild($node->firstChild);
+                    }
 
-                $currentWrapper = $frag;
+                    $currentWrapper = $frag;
 
-                if ($needsStrike) {
-                    $s = $dom->createElement('s');
-                    $s->appendChild($currentWrapper);
-                    $currentWrapper = $s;
-                }
-                if ($needsUnderline) {
-                    $u = $dom->createElement('u');
-                    $u->appendChild($currentWrapper);
-                    $currentWrapper = $u;
-                }
-                if ($needsItalic) {
-                    $i = $dom->createElement('i');
-                    $i->appendChild($currentWrapper);
-                    $currentWrapper = $i;
-                }
-                if ($needsBold) {
-                    $b = $dom->createElement('b');
-                    $b->appendChild($currentWrapper);
-                    $currentWrapper = $b;
-                }
+                    $appendSafely = static function (\DOMNode $parent, \DOMNode $child): void {
+                        if ($child instanceof \DOMDocumentFragment && !$child->hasChildNodes()) {
+                            return;
+                        }
+                        $parent->appendChild($child);
+                    };
 
-                $node->appendChild($currentWrapper);
+                    if ($needsStrike) {
+                        $s = $dom->createElement('s');
+                        $appendSafely($s, $currentWrapper);
+                        $currentWrapper = $s;
+                    }
+                    if ($needsUnderline) {
+                        $u = $dom->createElement('u');
+                        $appendSafely($u, $currentWrapper);
+                        $currentWrapper = $u;
+                    }
+                    if ($needsItalic) {
+                        $i = $dom->createElement('i');
+                        $appendSafely($i, $currentWrapper);
+                        $currentWrapper = $i;
+                    }
+                    if ($needsBold) {
+                        $b = $dom->createElement('b');
+                        $appendSafely($b, $currentWrapper);
+                        $currentWrapper = $b;
+                    }
+
+                    $appendSafely($node, $currentWrapper);
+                }
             }
 
             if (isset($styles['color'])) {
