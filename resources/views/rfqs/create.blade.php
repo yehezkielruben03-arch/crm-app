@@ -19,6 +19,31 @@
     <form method="POST" action="{{ route('rfq.store') }}" id="rfqForm" x-data="rfqForm()">
         @csrf
 
+        {{-- Banner Info: Draft RFQ Dipulihkan Otomatis --}}
+        <div x-show="draftRestored" x-cloak
+            class="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl text-xs"
+            style="background: rgba(37,99,235,0.08); border: 1px solid rgba(37,99,235,0.22); color: #1e3a8a;">
+            <div class="flex items-start sm:items-center gap-2.5">
+                <svg class="w-4 h-4 flex-shrink-0 mt-0.5 sm:mt-0" style="color: var(--accent-blue);" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                </svg>
+                <span>
+                    <strong>Draft terakhir dipulihkan otomatis</strong><span x-show="draftSavedAt"> (tersimpan pukul <span x-text="draftSavedAt"></span>)</span>. Isian Anda aman walau halaman di-refresh.
+                </span>
+            </div>
+            <div class="flex items-center gap-2 flex-shrink-0">
+                <button type="button" @click="resetDraft()"
+                    class="px-3 py-1.5 rounded-lg font-semibold transition-all active:scale-95"
+                    style="background: #ffffff; border: 1px solid rgba(37,99,235,0.28); color: #be123c;">
+                    Hapus Draft &amp; Mulai Baru
+                </button>
+                <button type="button" @click="draftRestored = false" title="Tutup notifikasi"
+                    class="p-1 rounded-lg transition-colors hover:bg-blue-100/70" style="color: #1e40af;">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+            </div>
+        </div>
+
         {{-- Baris Atas: Info RFQ + Ringkasan --}}
         <div class="grid grid-cols-1 gap-5 lg:grid-cols-3 mb-5">
 
@@ -169,6 +194,18 @@
                         <div class="flex items-center justify-between p-3 rounded-xl" style="background: rgba(37,99,235,0.06); border: 1px solid rgba(37,99,235,0.12);">
                             <span class="text-sm" style="color: var(--text-muted);">Total Item</span>
                             <span class="text-lg font-bold" style="color: var(--accent-blue);" x-text="totalItems()"></span>
+                        </div>
+                        <div x-show="draftSavedAt" x-cloak class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs"
+                            style="background: #f8fafc; border: 1px solid #e2e8f0; color: var(--text-muted);">
+                            <span class="flex items-center gap-1.5">
+                                <span class="w-2 h-2 rounded-full inline-block" style="background: #10b981;"></span>
+                                Draft tersimpan <span class="font-semibold" style="color: var(--text-secondary);" x-text="draftSavedAt"></span>
+                            </span>
+                            <button type="button" @click="resetDraft()"
+                                class="font-semibold hover:underline"
+                                style="color: var(--accent-rose);">
+                                Reset
+                            </button>
                         </div>
                     </div>
                     <div class="flex items-center justify-between gap-3 mt-4" style="width:100%; box-sizing:border-box;">
@@ -396,12 +433,177 @@
     <script>
         const RAW_CUSTOMERS = @json($customers);
         const OLD_ITEMS = @json([]);
+        const RFQ_DRAFT_USER_ID = @json(auth()->id());
+        const RFQ_DRAFT_MODE = @json(request('type') === 'Projek' ? 'projek' : 'non_projek');
+        const RFQ_DRAFT_KEY = `crm_rfq_create_draft_u${RFQ_DRAFT_USER_ID || 'guest'}_${RFQ_DRAFT_MODE}`;
+        const RFQ_DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 hari
+        const HAS_SERVER_OLD_INPUT = @json(!empty(old()));
+
+        window.__rfqDraftSkipSave = false;
+        window.__rfqPendingDraftContactId = null;
+        window.__rfqDraftSaveTimer = null;
+        window.__rfqLastFetchedCustomerId = null;
+
+        function formatDraftTime(ts) {
+            if (!ts) return '';
+            try {
+                const d = new Date(ts);
+                if (isNaN(d.getTime())) return '';
+                return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+            } catch (_) {
+                return '';
+            }
+        }
+
+        function readRfqDraft() {
+            if (HAS_SERVER_OLD_INPUT) return null;
+            try {
+                const raw = window.localStorage.getItem(RFQ_DRAFT_KEY);
+                if (!raw) return null;
+                const parsed = JSON.parse(raw);
+                if (!parsed || typeof parsed !== 'object') return null;
+                if (parsed.saved_at && (Date.now() - Number(parsed.saved_at)) > RFQ_DRAFT_TTL_MS) {
+                    window.localStorage.removeItem(RFQ_DRAFT_KEY);
+                    return null;
+                }
+                return parsed;
+            } catch (_) {
+                return null;
+            }
+        }
+
+        function clearRfqDraft() {
+            clearTimeout(window.__rfqDraftSaveTimer);
+            try {
+                window.localStorage.removeItem(RFQ_DRAFT_KEY);
+            } catch (_) {}
+        }
+
+        function getRfqFormAlpineState() {
+            const form = document.getElementById('rfqForm');
+            if (!form) return null;
+            return (window.Alpine && Alpine.$data) ? Alpine.$data(form) : (form._x_dataStack && form._x_dataStack[0]);
+        }
+
+        function hasMeaningfulDraftData(payload) {
+            if (!payload) return false;
+            if (payload.customer_id && String(payload.customer_id).trim() !== '') return true;
+            if (payload.need_date && String(payload.need_date).trim() !== '') return true;
+            if (payload.priority && payload.priority !== 'Normal') return true;
+            if (payload.notes && String(payload.notes).trim() !== '') return true;
+
+            const nonProj = Array.isArray(payload.nonProjekItems) ? payload.nonProjekItems : [];
+            if (nonProj.length > 1) return true;
+            if (nonProj.some(i =>
+                (i.product_name && String(i.product_name).trim() !== '') ||
+                (i.unit && String(i.unit).trim() !== '') ||
+                (i.description && String(i.description).trim() !== '') ||
+                (String(i.qty ?? '1') !== '1' && String(i.qty ?? '') !== '')
+            )) return true;
+
+            const cats = payload.categories && typeof payload.categories === 'object' ? payload.categories : {};
+            let totalCatItems = 0;
+            for (const key of Object.keys(cats)) {
+                const list = Array.isArray(cats[key]) ? cats[key] : [];
+                totalCatItems += list.length;
+                if (list.some(i =>
+                    (i.product_name && String(i.product_name).trim() !== '') ||
+                    (i.unit && String(i.unit).trim() !== '') ||
+                    (i.description && String(i.description).trim() !== '') ||
+                    (String(i.qty ?? '1') !== '1' && String(i.qty ?? '') !== '')
+                )) return true;
+            }
+            if (payload.type === 'Projek' && totalCatItems > 1) return true;
+
+            const defaultType = RFQ_DRAFT_MODE === 'projek' ? 'Projek' : 'Non Projek';
+            if (payload.type && payload.type !== defaultType) return true;
+
+            return false;
+        }
+
+        function saveRfqDraftNow() {
+            if (window.__rfqDraftSkipSave) return;
+            const form = document.getElementById('rfqForm');
+            const state = getRfqFormAlpineState();
+            if (!form || !state) return;
+
+            const contactSelect = document.getElementById('contact-select');
+            const resolvedContactId = (contactSelect && contactSelect.value)
+                ? contactSelect.value
+                : (window.__rfqPendingDraftContactId || '');
+
+            const categoriesMap = {};
+            (state.categories || []).forEach(cat => {
+                categoriesMap[cat.name] = (cat.items || []).map(i => ({
+                    id: Number(i.id) || 1,
+                    product_name: i.product_name ?? '',
+                    qty: i.qty ?? 1,
+                    unit: i.unit ?? '',
+                    detail_item: i.detail_item ?? '',
+                    description: i.description ?? ''
+                }));
+            });
+
+            const payload = {
+                version: 1,
+                saved_at: Date.now(),
+                customer_id: form.querySelector('input[name="customer_id"]')?.value || '',
+                customer_contact_id: resolvedContactId,
+                need_date: form.querySelector('input[name="need_date"]')?.value || '',
+                priority: form.querySelector('input[name="priority"]')?.value || 'Normal',
+                type: state.type || (RFQ_DRAFT_MODE === 'projek' ? 'Projek' : 'Non Projek'),
+                notes: form.querySelector('textarea[name="notes"]')?.value || '',
+                nonProjekItems: (state.nonProjekItems || []).map(i => ({
+                    id: Number(i.id) || 1,
+                    product_name: i.product_name ?? '',
+                    qty: i.qty ?? 1,
+                    unit: i.unit ?? '',
+                    description: i.description ?? ''
+                })),
+                categories: categoriesMap
+            };
+
+            if (!hasMeaningfulDraftData(payload)) {
+                clearRfqDraft();
+                state.draftSavedAt = '';
+                state.draftRestored = false;
+                return;
+            }
+
+            try {
+                window.localStorage.setItem(RFQ_DRAFT_KEY, JSON.stringify(payload));
+                state.draftSavedAt = formatDraftTime(payload.saved_at);
+            } catch (_) {}
+        }
+
+        function scheduleRfqDraftSave(immediate = false) {
+            if (window.__rfqDraftSkipSave) return;
+            clearTimeout(window.__rfqDraftSaveTimer);
+            if (immediate) {
+                saveRfqDraftNow();
+                return;
+            }
+            window.__rfqDraftSaveTimer = setTimeout(saveRfqDraftNow, 250);
+        }
+
+        const INITIAL_RFQ_DRAFT = readRfqDraft();
         
         function customerSelect() {
+            let initialSelectedId = '{{ old("customer_id") }}';
+            if (!initialSelectedId && INITIAL_RFQ_DRAFT && INITIAL_RFQ_DRAFT.customer_id) {
+                const validCustomer = RAW_CUSTOMERS.some(c => String(c.id) === String(INITIAL_RFQ_DRAFT.customer_id));
+                if (validCustomer) {
+                    initialSelectedId = String(INITIAL_RFQ_DRAFT.customer_id);
+                    if (INITIAL_RFQ_DRAFT.customer_contact_id) {
+                        window.__rfqPendingDraftContactId = String(INITIAL_RFQ_DRAFT.customer_contact_id);
+                    }
+                }
+            }
+
             return {
                 open: false,
                 search: '',
-                selectedId: '{{ old("customer_id") }}',
+                selectedId: initialSelectedId,
                 customers: RAW_CUSTOMERS,
                 
                 get filteredCustomers() {
@@ -424,16 +626,20 @@
                     this.selectedId = c.id;
                     this.open = false;
                     this.search = '';
+                    window.__rfqPendingDraftContactId = null;
+                    window.__rfqLastFetchedCustomerId = null;
                     
                     setTimeout(() => {
-                        document.querySelector('input[name="customer_id"]').dispatchEvent(new Event('change'));
+                        const input = document.querySelector('input[name="customer_id"]');
+                        if (input) input.dispatchEvent(new Event('change', { bubbles: true }));
                     }, 50);
                 },
 
                 init() {
                     if (this.selectedId) {
                         setTimeout(() => {
-                            document.querySelector('input[name="customer_id"]').dispatchEvent(new Event('change'));
+                            const input = document.querySelector('input[name="customer_id"]');
+                            if (input) input.dispatchEvent(new Event('change', { bubbles: true }));
                         }, 50);
                     }
                 }
@@ -442,6 +648,10 @@
         
         function rfqForm() {
             let initialType = '{{ old("type", request("type", "Non Projek")) }}';
+            if (INITIAL_RFQ_DRAFT && (INITIAL_RFQ_DRAFT.type === 'Non Projek' || INITIAL_RFQ_DRAFT.type === 'Projek')) {
+                initialType = INITIAL_RFQ_DRAFT.type;
+            }
+
             let nonProj = [];
             let catItems = {
                 'Hardware': [],
@@ -451,23 +661,62 @@
 
             let globId = 1;
 
-            // Initialize default items based on type
+            if (INITIAL_RFQ_DRAFT) {
+                if (initialType === 'Projek' && INITIAL_RFQ_DRAFT.categories && typeof INITIAL_RFQ_DRAFT.categories === 'object') {
+                    Object.keys(catItems).forEach(catName => {
+                        const savedList = Array.isArray(INITIAL_RFQ_DRAFT.categories[catName]) ? INITIAL_RFQ_DRAFT.categories[catName] : [];
+                        savedList.forEach(item => {
+                            const id = Number(item.id) || globId;
+                            if (id >= globId) globId = id + 1;
+                            catItems[catName].push({
+                                id: id,
+                                product_name: item.product_name ?? '',
+                                qty: item.qty ?? 1,
+                                unit: item.unit ?? '',
+                                detail_item: item.detail_item ?? '',
+                                description: item.description ?? ''
+                            });
+                        });
+                    });
+                } else if (initialType === 'Non Projek' && Array.isArray(INITIAL_RFQ_DRAFT.nonProjekItems)) {
+                    INITIAL_RFQ_DRAFT.nonProjekItems.forEach(item => {
+                        const id = Number(item.id) || globId;
+                        if (id >= globId) globId = id + 1;
+                        nonProj.push({
+                            id: id,
+                            product_name: item.product_name ?? '',
+                            qty: item.qty ?? 1,
+                            unit: item.unit ?? '',
+                            description: item.description ?? ''
+                        });
+                    });
+                }
+            }
+
+            // Initialize default items based on type if none restored
             if (initialType === 'Projek') {
-                catItems['Hardware'].push({
-                    id: globId++,
-                    product_name: '',
-                    qty: 1,
-                    unit: '',
-                    detail_item: '',
-                    description: ''
-                });
+                const totalRestoredProjek = Object.values(catItems).reduce((sum, list) => sum + list.length, 0);
+                if (totalRestoredProjek === 0) {
+                    catItems['Hardware'].push({
+                        id: globId++,
+                        product_name: '',
+                        qty: 1,
+                        unit: '',
+                        detail_item: '',
+                        description: ''
+                    });
+                }
             } else {
-                nonProj.push({ id: globId++, product_name: '', qty: 1, unit: '', description: '' });
+                if (nonProj.length === 0) {
+                    nonProj.push({ id: globId++, product_name: '', qty: 1, unit: '', description: '' });
+                }
             }
 
             return {
                 type: initialType,
                 globalId: globId,
+                draftRestored: Boolean(INITIAL_RFQ_DRAFT),
+                draftSavedAt: INITIAL_RFQ_DRAFT ? formatDraftTime(INITIAL_RFQ_DRAFT.saved_at) : '',
                 
                 nonProjekItems: nonProj,
                 
@@ -477,26 +726,17 @@
                     { name: 'Material Support', label: 'III. Material Support', items: catItems['Material Support'] }
                 ],
                 
-                init() {
-                    this.$watch('type', val => {
-                        if (val === 'Projek') {
-                            const total = this.categories.reduce((acc, c) => acc + c.items.length, 0);
-                            if (total === 0) {
-                                this.addProjekItem('Hardware');
-                            }
-                        }
-                    });
-                },
-                
                 addNonProjekItem() {
                     this.globalId++;
                     this.nonProjekItems.push({
                         id: this.globalId, product_name: '', qty: 1, unit: '', description: ''
                     });
+                    this.$nextTick(() => scheduleRfqDraftSave(true));
                 },
                 
                 removeNonProjekItem(id) {
                     this.nonProjekItems = this.nonProjekItems.filter(i => i.id !== id);
+                    this.$nextTick(() => scheduleRfqDraftSave(true));
                 },
                 
                 addProjekItem(catName) {
@@ -511,6 +751,7 @@
                             detail_item: '',
                             description: ''
                         });
+                        this.$nextTick(() => scheduleRfqDraftSave(true));
                     }
                 },
                 
@@ -518,7 +759,17 @@
                     const cat = this.categories.find(c => c.name === catName);
                     if(cat) {
                         cat.items = cat.items.filter(i => i.id !== itemId);
+                        this.$nextTick(() => scheduleRfqDraftSave(true));
                     }
+                },
+
+                resetDraft() {
+                    if (!confirm('Hapus semua isian draft dan mulai form RFQ baru yang kosong?')) {
+                        return;
+                    }
+                    window.__rfqDraftSkipSave = true;
+                    clearRfqDraft();
+                    window.location.reload();
                 },
 
                 itemNumber(category, index) {
@@ -554,7 +805,12 @@
                         } else {
                             // Masuk ke Projek → kosongkan items Non Projek agar tidak bocor
                             this.nonProjekItems = [];
+                            const total = this.categories.reduce((acc, c) => acc + c.items.length, 0);
+                            if (total === 0) {
+                                this.addProjekItem('Hardware');
+                            }
                         }
+                        this.$nextTick(() => scheduleRfqDraftSave(true));
                     });
                 }
             }
@@ -644,6 +900,10 @@
                         throw new Error('Respons server tidak valid.');
                     }
 
+                    // Hapus draft setelah RFQ benar-benar berhasil disimpan
+                    window.__rfqDraftSkipSave = true;
+                    clearRfqDraft();
+
                     window.location.href = data.redirect || '/rfqs';
                 } catch (error) {
                     console.error('Detail Error Simpan:', error);
@@ -664,8 +924,17 @@
                 console.warn('RFQ form invalid field:', event.target.name, event.target.validationMessage, event.target);
             }, true);
 
-            form.addEventListener('input', () => { form._invalidShown = false; }, true);
-            form.addEventListener('change', () => { form._invalidShown = false; }, true);
+            form.addEventListener('input', () => {
+                form._invalidShown = false;
+                scheduleRfqDraftSave(false);
+            }, true);
+            form.addEventListener('change', () => {
+                form._invalidShown = false;
+                scheduleRfqDraftSave(true);
+            }, true);
+
+            window.addEventListener('beforeunload', () => saveRfqDraftNow());
+            window.addEventListener('pagehide', () => saveRfqDraftNow());
         }
 
         function fieldLabel(name) {
@@ -797,18 +1066,68 @@
 
         document.addEventListener('DOMContentLoaded', function () {
             attachRfqDebug();
+
+            // Pulihkan field non-Alpine (need_date, notes, priority) jika ada draft tersimpan
+            if (INITIAL_RFQ_DRAFT) {
+                const form = document.getElementById('rfqForm');
+                if (form) {
+                    const needDateInput = form.querySelector('input[name="need_date"]');
+                    if (needDateInput && !needDateInput.value && INITIAL_RFQ_DRAFT.need_date) {
+                        needDateInput.value = INITIAL_RFQ_DRAFT.need_date;
+                    }
+
+                    const notesInput = form.querySelector('textarea[name="notes"]');
+                    if (notesInput && !notesInput.value && INITIAL_RFQ_DRAFT.notes) {
+                        notesInput.value = INITIAL_RFQ_DRAFT.notes;
+                    }
+
+                    if (INITIAL_RFQ_DRAFT.priority) {
+                        const restorePriority = () => {
+                            const priorityInput = form.querySelector('input[name="priority"]');
+                            const wrapper = priorityInput ? priorityInput.parentElement : null;
+                            const selectState = wrapper && window.Alpine && Alpine.$data
+                                ? Alpine.$data(wrapper)
+                                : (wrapper && wrapper._x_dataStack && wrapper._x_dataStack[0]);
+                            if (selectState && selectState.options && Object.prototype.hasOwnProperty.call(selectState.options, INITIAL_RFQ_DRAFT.priority)) {
+                                selectState.selected = INITIAL_RFQ_DRAFT.priority;
+                            } else if (priorityInput) {
+                                priorityInput.value = INITIAL_RFQ_DRAFT.priority;
+                            }
+                        };
+                        restorePriority();
+                        setTimeout(restorePriority, 60);
+                    }
+
+                    if (!(window.CSS && CSS.supports('field-sizing', 'content'))) {
+                        setTimeout(() => {
+                            form.querySelectorAll('textarea.auto-grow').forEach(el => {
+                                if (el.value) {
+                                    el.style.height = 'auto';
+                                    el.style.height = el.scrollHeight + 'px';
+                                }
+                            });
+                        }, 60);
+                    }
+                }
+            }
+
             const customerInput = document.querySelector('input[name="customer_id"]');
             if (customerInput) {
-                customerInput.addEventListener('change', function () {
-                    const customerId = this.value;
+                const loadCustomerDetails = function (customerId) {
                     const detailBox = document.getElementById('customer-detail-box');
                     const contactSelect = document.getElementById('contact-select');
                     
                     if (!customerId) {
+                        window.__rfqLastFetchedCustomerId = null;
                         detailBox.innerHTML = '';
                         contactSelect.innerHTML = '<option value="">Pilih PIC (Pilih Customer Dulu)</option>';
                         return;
                     }
+
+                    if (String(window.__rfqLastFetchedCustomerId) === String(customerId)) {
+                        return;
+                    }
+                    window.__rfqLastFetchedCustomerId = String(customerId);
 
                     fetch('/rfqs/customer/' + customerId)
                         .then(response => response.json())
@@ -826,23 +1145,42 @@
                             window.customerContactsData = data.contacts || [];
                             contactSelect.innerHTML = '';
                             if(window.customerContactsData.length > 0) {
+                                const pendingPicId = window.__rfqPendingDraftContactId;
+                                const hasPendingPic = pendingPicId && window.customerContactsData.some(c => String(c.id) === String(pendingPicId));
+
                                 window.customerContactsData.forEach((contact, idx) => {
                                     const option = document.createElement('option');
                                     option.value = contact.id;
                                     option.text = contact.name + (contact.position ? ' (' + contact.position + ')' : '');
-                                    if(contact.is_primary || idx === 0) option.selected = true;
+                                    if (hasPendingPic) {
+                                        if (String(contact.id) === String(pendingPicId)) option.selected = true;
+                                    } else if (contact.is_primary || idx === 0) {
+                                        option.selected = true;
+                                    }
                                     contactSelect.appendChild(option);
                                 });
+                                window.__rfqPendingDraftContactId = null;
                                 checkSelectedPic();
+                                scheduleRfqDraftSave(true);
                             } else {
+                                window.__rfqPendingDraftContactId = null;
                                 contactSelect.innerHTML = '<option value="">Belum ada PIC (Klik "+ Tambah PIC")</option>';
                                 checkSelectedPic();
                             }
                         })
                         .catch(() => {
+                            window.__rfqLastFetchedCustomerId = null;
                             detailBox.innerHTML = '<p class="text-xs text-rose-500">Gagal memuat detail customer</p>';
                         });
+                };
+
+                customerInput.addEventListener('change', function () {
+                    loadCustomerDetails(this.value);
                 });
+
+                if (customerInput.value) {
+                    loadCustomerDetails(customerInput.value);
+                }
             }
         });
 
@@ -962,7 +1300,9 @@
                         window.customerContactsData.push(data.contact);
                     }
                     select.value = data.contact.id;
+                    window.__rfqPendingDraftContactId = null;
                     checkSelectedPic();
+                    scheduleRfqDraftSave(true);
                     closeInlinePicModal();
                 } else {
                     alert('Gagal menyimpan kontak PIC: ' + (data.message || 'Terjadi kesalahan'));
