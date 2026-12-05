@@ -437,18 +437,82 @@ class Rfq extends Model
 
     public static function generateRfqNumber(): string
     {
-        $ymd = date('ymd'); // YYMMDD
-        $year = date('Y');
-        
-        // Cari urutan penawaran terakhir di tahun ini
-        $last = self::whereYear('created_at', $year)
+        $now = now();
+        $ymd = $now->format('ymd'); // YYMMDD
+        $year = $now->format('Y');
+
+        // Cari urutan penawaran terakhir di tahun ini termasuk yang sudah dihapus (soft delete)
+        // agar urutan tahunan untuk audit tetap konsisten dan tidak bentrok dengan unique constraint.
+        $last = self::withTrashed()
+            ->whereYear('created_at', $year)
             ->orderByDesc('id')
-            ->first();
-            
+            ->lockForUpdate()
+            ->first(['id', 'rfq_number']);
+
         // Reset urutan per tahun
-        $next = $last ? (int) substr($last->rfq_number, -4) + 1 : 1;
-        
-        return $ymd . '-' . str_pad($next, 4, '0', STR_PAD_LEFT);
+        $next = 1;
+        if ($last && !empty($last->rfq_number)) {
+            if (preg_match('/-(\d+)$/', $last->rfq_number, $matches)) {
+                $next = (int) $matches[1] + 1;
+            } else {
+                $next = max(1, (int) substr($last->rfq_number, -4) + 1);
+            }
+        }
+
+        // Pastikan nomor belum terpakai (termasuk soft-deleted & commit concurrent terbaru)
+        $candidate = $ymd . '-' . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
+        while (self::withTrashed()->where('rfq_number', $candidate)->lockForUpdate()->exists()) {
+            $next++;
+            $candidate = $ymd . '-' . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
+        }
+
+        return $candidate;
+    }
+
+    public static function isDuplicateRfqNumberException(\Throwable $e): bool
+    {
+        if (!($e instanceof \Illuminate\Database\QueryException)) {
+            return false;
+        }
+
+        $driverCode = (int) ($e->errorInfo[1] ?? 0);
+        $message = $e->getMessage();
+
+        // MySQL Deadlock (1213)
+        if ($driverCode === 1213) {
+            return true;
+        }
+
+        // MySQL Duplicate Entry (1062) pada rfq_number
+        if ($driverCode === 1062 && (str_contains($message, 'rfqs_rfq_number_unique') || str_contains($message, 'rfq_number'))) {
+            return true;
+        }
+
+        // SQLite UNIQUE constraint failed pada rfqs.rfq_number
+        if (str_contains($message, 'UNIQUE constraint failed: rfqs.rfq_number')) {
+            return true;
+        }
+
+        return false;
+    }
+
+    public static function runWithUniqueNumberRetry(callable $callback, int $maxAttempts = 3): mixed
+    {
+        $attempt = 0;
+
+        while (true) {
+            $attempt++;
+
+            try {
+                return \Illuminate\Support\Facades\DB::transaction($callback);
+            } catch (\Throwable $e) {
+                if ($attempt < $maxAttempts && self::isDuplicateRfqNumberException($e)) {
+                    continue;
+                }
+
+                throw $e;
+            }
+        }
     }
 
     public function getGrandTotalAttribute(): float

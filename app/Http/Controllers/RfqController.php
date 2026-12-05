@@ -110,9 +110,8 @@ class RfqController extends Controller
         $salesName = $salesUser ? $salesUser->name : $this->authUser()->name;
 
         try {
-            DB::beginTransaction();
-
-            $rfq = Rfq::create([
+            $rfq = Rfq::runWithUniqueNumberRetry(function () use ($customer, $validated, $salesId, $salesName) {
+                $rfq = Rfq::create([
                 'rfq_number'          => Rfq::generateRfqNumber(),
                 'customer_id'         => $customer->id,
                 'customer_name'       => $customer->company_name,
@@ -157,12 +156,12 @@ class RfqController extends Controller
                 $item->save();
             }
 
-            DB::commit();
+                return $rfq;
+            });
 
             $this->clearDashboardCacheForSales($salesId);
 
         } catch (\Throwable $e) {
-            DB::rollBack();
             return redirect()->route('rfq.index')
                 ->with('error', 'Gagal membuat RFQ Projek: ' . $e->getMessage());
         }
@@ -285,11 +284,10 @@ class RfqController extends Controller
         }
 
         try {
-            DB::beginTransaction();
-
             $status = Rfq::STATUS_PENDING_ADMIN;
 
-            $rfq = Rfq::create([
+            $rfq = Rfq::runWithUniqueNumberRetry(function () use ($customer, $validated, $salesId, $salesName, $status, $validItems) {
+                $rfq = Rfq::create([
                 'rfq_number'          => Rfq::generateRfqNumber(),
                 'customer_id'         => $customer->id,
                 'customer_name'       => $customer->company_name,
@@ -339,13 +337,12 @@ class RfqController extends Controller
                 $rfq->items()->save($rfqItem);
             }
 
-            DB::commit();
+                return $rfq;
+            });
 
             $this->clearDashboardCacheForSales($rfq->sales_id);
 
         } catch (\Throwable $e) {
-            DB::rollBack();
-
             if ($request->ajax() || $request->wantsJson()) {
                 return response()->json([
                     'success' => false,
