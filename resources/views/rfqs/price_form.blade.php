@@ -3295,6 +3295,8 @@
             const catOptions = ['Processor', 'Motherboard', 'RAM', 'Storage', 'Casing', 'Power Supply', 'Cooler', 'VGA / GPU', 'Monitor', 'Hardware', 'Software', 'Jasa', 'Lainnya'];
             const selectOptions = catOptions.map(c => `<option value="${c}" ${(c.toLowerCase() === cat.toLowerCase() || (c === 'Hardware' && cat.toLowerCase() === 'aksesoris')) ? 'selected' : ''}>${c}</option>`).join('');
 
+            const compIdInput = data.id ? `<input type="hidden" name="items[${itemId}][components][${rowIdx}][id]" value="${String(data.id).replace(/"/g, '&quot;')}">` : '';
+
             tr.innerHTML = `
                 <td class="py-2.5 px-2 text-center whitespace-nowrap">
                     <div class="flex items-center justify-center gap-1.5">
@@ -3307,6 +3309,7 @@
                     </div>
                 </td>
                 <td class="py-2.5 px-2.5">
+                    ${compIdInput}
                     <select name="items[${itemId}][components][${rowIdx}][description]" class="w-full text-xs font-semibold text-slate-700 border-slate-200 rounded-lg py-1.5 px-2 focus:ring-1 focus:ring-indigo-500 bg-white">
                         ${selectOptions}
                     </select>
@@ -4416,11 +4419,52 @@
                         return el ? el.value : '';
                     };
 
+                    const bundleToggle = document.getElementById('toggle-bundle-' + cardId);
+                    const isBundle = bundleToggle ? Boolean(bundleToggle.checked) : false;
+                    const bundleDeliveryEl = document.getElementById('bundle-delivery-cost-' + cardId);
+                    const bundleComponents = [];
+                    if (isBundle) {
+                        const tbody = document.getElementById('bundle-components-tbody-' + cardId);
+                        if (tbody) {
+                            tbody.querySelectorAll('tr').forEach(function(row) {
+                                const idEl = row.querySelector('input[name$="[id]"]');
+                                const showEl = row.querySelector('.comp-show-quo-toggle');
+                                const catEl = row.querySelector('select[name$="[description]"]');
+                                const nameEl = row.querySelector('.comp-name-input');
+                                const qtyEl = row.querySelector('.comp-qty-input');
+                                const unitEl = row.querySelector('input[name$="[unit]"]');
+                                const vendorEl = row.querySelector('input[name$="[vendor_name]"]');
+                                const hppEl = row.querySelector('.comp-hpp-raw');
+                                const ongkirEl = row.querySelector('.comp-ongkir-input');
+                                const biayaEl = row.querySelector('.comp-biaya-kirim-input');
+                                const marginEl = row.querySelector('.comp-margin-input');
+                                const ceilingEl = row.querySelector('.comp-ceiling-input');
+                                bundleComponents.push({
+                                    id: idEl ? idEl.value : '',
+                                    show_in_quotation: showEl ? Boolean(showEl.checked) : true,
+                                    category: catEl ? catEl.value : 'Processor',
+                                    name: nameEl ? nameEl.value : '',
+                                    qty: qtyEl ? (parseFloat(qtyEl.value) || 1) : 1,
+                                    unit: unitEl ? unitEl.value : 'Unit',
+                                    vendor: vendorEl ? vendorEl.value : '',
+                                    hpp: hppEl ? parseRupiah(hppEl.value) : 0,
+                                    ongkir: ongkirEl ? parseRupiah(ongkirEl.value) : 0,
+                                    biaya_kirim: biayaEl ? parseRupiah(biayaEl.value) : 0,
+                                    margin: marginEl ? (parseFloat(marginEl.value) || 13) : 13,
+                                    ceiling: ceilingEl ? parseRupiah(ceilingEl.value) : 50000
+                                });
+                            });
+                        }
+                    }
+
                     itemsData.push({
                         id: cardId,
                         isNew: isNew,
                         blockKey: blockKey,
                         categoryName: categoryName,
+                        is_bundle: isBundle,
+                        bundle_delivery_cost: bundleDeliveryEl ? bundleDeliveryEl.value : '',
+                        components: bundleComponents,
                         product_name: getVal('product_name'),
                         vendor_name: getVal('vendor_name'),
                         qty: getVal('qty'),
@@ -4567,6 +4611,8 @@
 
                     let card = document.getElementById('card-item-' + itemData.id);
 
+                    let targetId = itemData.id;
+
                     if (!card && itemData.isNew) {
                         const newTempId = addNewPriceItem(itemData.categoryName, itemData.blockKey, {
                             product_name: itemData.product_name,
@@ -4582,6 +4628,7 @@
                             margin_value: itemData.margin_value,
                             custom_ceiling: itemData.custom_ceiling
                         });
+                        targetId = newTempId;
                         card = document.getElementById('card-item-' + newTempId);
                     } else if (card) {
                         const setVal = function(name, val) {
@@ -4614,8 +4661,43 @@
 
                         const badgeUnitEl = document.getElementById('badge-unit-' + itemData.id);
                         if (badgeUnitEl && itemData.unit) badgeUnitEl.innerText = itemData.unit;
+                    }
 
-                        calculateRow(itemData.id);
+                    if (card) {
+                        const toggleEl = document.getElementById('toggle-bundle-' + targetId);
+                        const regularBody = document.getElementById('regular-body-' + targetId);
+                        const bundleBody = document.getElementById('bundle-body-' + targetId);
+                        const isBundleActive = itemData.is_bundle !== undefined
+                            ? Boolean(itemData.is_bundle)
+                            : (toggleEl ? Boolean(toggleEl.checked) : false);
+
+                        if (isBundleActive) {
+                            if (toggleEl) toggleEl.checked = true;
+                            if (regularBody) regularBody.style.display = 'none';
+                            if (bundleBody) bundleBody.style.display = 'block';
+
+                            const bNameEl = document.getElementById('bundle-product-name-' + targetId);
+                            if (bNameEl && itemData.product_name !== undefined) bNameEl.value = itemData.product_name;
+                            const bQtyEl = document.getElementById('bundle-qty-' + targetId);
+                            if (bQtyEl && itemData.qty !== undefined) bQtyEl.value = itemData.qty;
+                            const bUnitEl = document.getElementById('bundle-unit-' + targetId);
+                            if (bUnitEl && itemData.unit !== undefined) bUnitEl.value = itemData.unit;
+                            const bDelivEl = document.getElementById('bundle-delivery-cost-' + targetId);
+                            if (bDelivEl && itemData.bundle_delivery_cost) bDelivEl.value = itemData.bundle_delivery_cost;
+
+                            if (Array.isArray(itemData.components) && itemData.components.length > 0) {
+                                const tbody = document.getElementById('bundle-components-tbody-' + targetId);
+                                if (tbody) {
+                                    tbody.innerHTML = '';
+                                    itemData.components.forEach(function(comp) {
+                                        addPcComponentRow(targetId, comp);
+                                    });
+                                }
+                            }
+                            calculateBundle(targetId);
+                        } else {
+                            calculateRow(targetId);
+                        }
                     }
                 });
 

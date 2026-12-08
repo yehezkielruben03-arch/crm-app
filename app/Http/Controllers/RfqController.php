@@ -645,7 +645,9 @@ class RfqController extends Controller
                         }
                     }
 
-                    $existing->price_after_margin = $existing->calculatePriceAfterMargin();
+                    if (!$existing->isBundle() || !$existing->components()->exists()) {
+                        $existing->price_after_margin = $existing->calculatePriceAfterMargin();
+                    }
                     $existing->save();
                     $keptItemIds[] = $existing->id;
                 } else {
@@ -685,11 +687,12 @@ class RfqController extends Controller
 
             if (!empty($keptItemIds)) {
                 $rfq->items()
-                    ->where(function ($q) use ($keptItemIds) {
-                        $q->whereNull('parent_id')->whereNotIn('id', $keptItemIds);
-                    })
-                    ->orWhere(function ($q) use ($keptItemIds) {
-                        $q->whereNotNull('parent_id')->whereNotIn('parent_id', $keptItemIds);
+                    ->where(function ($outer) use ($keptItemIds) {
+                        $outer->where(function ($q) use ($keptItemIds) {
+                            $q->whereNull('parent_id')->whereNotIn('id', $keptItemIds);
+                        })->orWhere(function ($q) use ($keptItemIds) {
+                            $q->whereNotNull('parent_id')->whereNotIn('parent_id', $keptItemIds);
+                        });
                     })
                     ->delete();
             } else {
