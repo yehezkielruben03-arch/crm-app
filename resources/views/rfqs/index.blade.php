@@ -195,6 +195,16 @@
                                 <span class="text-[10px] font-medium" style="color: var(--text-muted);">
                                     {{ $rfq->getNextActionLabel() }}
                                 </span>
+                                @if($rfq->isNearPendingAdminExpiry())
+                                    @php $remDays = $rfq->getPendingAdminRemainingDays(); @endphp
+                                    <span class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold rounded-md bg-rose-50 text-rose-700 border border-rose-200"
+                                          title="RFQ Pending Admin tanpa pembaruan selama {{ \App\Models\Rfq::PENDING_ADMIN_EXPIRY_DAYS }} hari akan dihapus otomatis dari antrean">
+                                        <svg class="w-3 h-3 text-rose-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                                        </svg>
+                                        <span>{{ $remDays <= 0 ? 'Segera dihapus otomatis' : 'Hapus otomatis ' . $remDays . ' hari lagi' }}</span>
+                                    </span>
+                                @endif
                             </div>
                         </td>
                         <td>

@@ -59,6 +59,10 @@ class Rfq extends Model
     public const PRIORITY_URGENT = 'Urgent';
     public const PRIORITY_HIGH = 'High Priority';
 
+    // Batas otomatis pembersihan RFQ Pending Admin yang macet tanpa pembaruan harga
+    public const PENDING_ADMIN_EXPIRY_DAYS = 14;
+    public const PENDING_ADMIN_WARNING_THRESHOLD_DAYS = 3;
+
     // Format Pajak Penawaran (Tax Type)
     public const TAX_AUTO = 'auto';
     public const TAX_INCLUDE = 'include';
@@ -171,6 +175,49 @@ class Rfq extends Model
     public function isPendingAdmin(): bool
     {
         return $this->status === self::STATUS_PENDING_ADMIN;
+    }
+
+    public function getPendingAdminAutoDeleteAt(?int $expiryDays = null): ?\Carbon\Carbon
+    {
+        if (!$this->isPendingAdmin()) {
+            return null;
+        }
+
+        $reference = $this->updated_at ?? $this->created_at;
+        if (!$reference) {
+            return null;
+        }
+
+        $days = $expiryDays ?? self::PENDING_ADMIN_EXPIRY_DAYS;
+
+        return \Carbon\Carbon::parse($reference)->addDays($days);
+    }
+
+    public function getPendingAdminRemainingDays(?int $expiryDays = null): ?int
+    {
+        $expiryAt = $this->getPendingAdminAutoDeleteAt($expiryDays);
+        if (!$expiryAt) {
+            return null;
+        }
+
+        $secondsRemaining = now()->diffInSeconds($expiryAt, false);
+        if ($secondsRemaining <= 0) {
+            return 0;
+        }
+
+        return (int) ceil($secondsRemaining / 86400);
+    }
+
+    public function isNearPendingAdminExpiry(?int $expiryDays = null, ?int $warningThreshold = null): bool
+    {
+        $remaining = $this->getPendingAdminRemainingDays($expiryDays);
+        if ($remaining === null) {
+            return false;
+        }
+
+        $threshold = $warningThreshold ?? self::PENDING_ADMIN_WARNING_THRESHOLD_DAYS;
+
+        return $remaining <= $threshold;
     }
 
     public function canTransitionTo(string $targetStatus): bool

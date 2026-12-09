@@ -22,3 +22,6 @@ Schedule::command('customer:send-followup-reminders')->weekdays()->dailyAt('08:0
 // Otomasi Backup Harian Database & Storage Uploads (Pukul 02:00 WIB, retensi 14 hari)
 Schedule::command('crm:backup --retention=14')->dailyAt('02:00')->withoutOverlapping();
 
+// Pembersihan otomatis RFQ Pending Admin yang macet > 14 hari tanpa aktivitas (Pukul 01:30 WIB setiap hari)
+Schedule::command('crm:prune-stale-rfqs --days=14')->dailyAt('01:30')->withoutOverlapping();
+

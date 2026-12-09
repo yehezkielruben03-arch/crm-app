@@ -1278,6 +1278,29 @@
                             <p class="text-[10px] uppercase tracking-wide mb-1" style="color: var(--text-muted);">Apa yang terjadi selanjutnya?</p>
                             <p class="text-sm font-medium" style="color: var(--text-primary);">{{ $rfq->getNextActionLabel() }}</p>
                         </div>
+                        @if($rfq->isNearPendingAdminExpiry())
+                            @php
+                                $remDays = $rfq->getPendingAdminRemainingDays();
+                                $expiryAt = $rfq->getPendingAdminAutoDeleteAt();
+                            @endphp
+                            <div class="mt-3 rounded-lg border px-3 py-2.5 bg-rose-50 border-rose-200">
+                                <div class="flex items-center gap-1.5 text-xs font-bold text-rose-700">
+                                    <svg class="w-4 h-4 flex-shrink-0 text-rose-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                                    </svg>
+                                    @if($remDays <= 0)
+                                        <span>Melewati batas {{ \App\Models\Rfq::PENDING_ADMIN_EXPIRY_DAYS }} hari — segera dihapus otomatis</span>
+                                    @else
+                                        <span>Akan terhapus otomatis dalam {{ $remDays }} hari</span>
+                                    @endif
+                                </div>
+                                <p class="text-[11px] text-rose-700/90 mt-1 leading-relaxed">
+                                    RFQ berstatus Pending Admin tanpa pembaruan selama {{ \App\Models\Rfq::PENDING_ADMIN_EXPIRY_DAYS }} hari
+                                    @if($expiryAt)(batas: {{ $expiryAt->format('d M Y') }})@endif
+                                    akan dibersihkan otomatis dari antrean. Isi HPP atau perbarui RFQ untuk mempertahankan.
+                                </p>
+                            </div>
+                        @endif
                         <div class="mt-3 rounded-lg border px-3 py-2" style="border-color: #e2e8f0; background: rgba(16,185,129,0.04);">
                             <div class="flex items-center justify-between text-[10px] uppercase tracking-wide" style="color: var(--text-muted);">
                                 <span>Progress workflow</span>
