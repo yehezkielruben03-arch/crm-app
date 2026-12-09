@@ -171,11 +171,9 @@ class PruneStalePendingAdminRfqsTest extends TestCase
         $this->assertNotSoftDeleted('rfqs', ['id' => $goalRfq->id]);
         $this->assertNotSoftDeleted('rfqs', ['id' => $withPo->id]);
 
-        // Notifikasi terkirim ke Sales pemilik RFQ dan ke Admin Purchase
+        // Notifikasi TIDAK masuk ke Sales, hanya ke Admin Purchase
         $salesNotif = Notification::where('user_id', $this->sales->id)->first();
-        $this->assertNotNull($salesNotif);
-        $this->assertSame('warning', $salesNotif->type);
-        $this->assertStringContainsString('261119-0139', $salesNotif->message);
+        $this->assertNull($salesNotif);
 
         $adminNotif = Notification::where('user_id', $this->admin->id)->first();
         $this->assertNotNull($adminNotif);

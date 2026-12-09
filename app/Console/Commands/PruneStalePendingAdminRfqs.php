@@ -17,7 +17,7 @@ class PruneStalePendingAdminRfqs extends Command
                             {--days=14 : Jumlah hari maksimal RFQ stuck di Pending Admin sebelum dihapus otomatis}
                             {--dry-run : Simulasi pembersihan tanpa mengubah database maupun mengirim notifikasi}';
 
-    protected $description = 'Soft-delete otomatis RFQ berstatus Pending Admin yang melewati batas hari tanpa aktivitas dan kirim notifikasi ke Sales & Admin.';
+    protected $description = 'Soft-delete otomatis RFQ berstatus Pending Admin yang melewati batas hari tanpa aktivitas dan kirim notifikasi ke Admin.';
 
     public function handle(): int
     {
@@ -74,24 +74,11 @@ class PruneStalePendingAdminRfqs extends Command
                     $rfq->delete();
                 });
 
-                $notifiedUserIds = [];
-
-                if ($rfq->sales_id && User::where('id', $rfq->sales_id)->exists()) {
-                    Notification::send(
-                        userId: (int) $rfq->sales_id,
-                        type: 'warning',
-                        title: "RFQ Dihapus Otomatis (> {$days} Hari Pending Admin)",
-                        message: "RFQ {$rfq->rfq_number} ({$rfq->customer_name}) telah dihapus otomatis dari antrean karena melewati batas {$days} hari di status Pending Admin tanpa pembaruan harga.",
-                        link: $rfqIndexUrl
-                    );
-                    $notifiedUserIds[] = (int) $rfq->sales_id;
+                if ($rfq->sales_id) {
                     $affectedSalesIds[] = (int) $rfq->sales_id;
                 }
 
                 foreach ($adminRecipients as $admin) {
-                    if (in_array((int) $admin->id, $notifiedUserIds, true)) {
-                        continue;
-                    }
                     Notification::send(
                         userId: (int) $admin->id,
                         type: 'info',
@@ -99,7 +86,6 @@ class PruneStalePendingAdminRfqs extends Command
                         message: "RFQ {$rfq->rfq_number} ({$rfq->customer_name} - Sales: {$rfq->sales_name}) dihapus otomatis karena melewati {$days} hari di status Pending Admin.",
                         link: $rfqIndexUrl
                     );
-                    $notifiedUserIds[] = (int) $admin->id;
                 }
 
                 Log::info('Auto-pruned stale Pending Admin RFQ', [
@@ -137,7 +123,7 @@ class PruneStalePendingAdminRfqs extends Command
         if ($dryRun) {
             $this->warn("RINGKASAN DRY-RUN: {$prunedCount} RFQ memenuhi syarat hapus otomatis (> {$days} hari di Pending Admin).");
         } else {
-            $this->info("✓ SELESAI: {$prunedCount} RFQ berhasil di-soft-delete otomatis dan notifikasi telah dikirim ke Sales & Admin.");
+            $this->info("✓ SELESAI: {$prunedCount} RFQ berhasil di-soft-delete otomatis dan notifikasi telah dikirim ke Admin.");
         }
 
         return self::SUCCESS;
