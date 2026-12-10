@@ -11,9 +11,9 @@ Artisan::command('inspire', function () {
 use Illuminate\Support\Facades\Schedule;
 Schedule::command('db:prune-logs')->dailyAt('00:00')->withoutOverlapping();
 
-// Gap #10 — Cek dan update customer jadi Inactive jika tidak transaksi > 12 bulan
-// Jalan setiap hari jam 01:00 dini hari (low traffic)
-Schedule::command('customer:update-status')->dailyAt('01:00')->withoutOverlapping();
+// Dinonaktifkan sementara agar tidak mengubah status database customer Sales tanpa persetujuan manual.
+// Jalankan manual via: php artisan customer:update-status --dry-run
+// Schedule::command('customer:update-status')->dailyAt('01:00')->withoutOverlapping();
 
 // Gap #11 — Kirim reminder follow-up ke Sales setiap hari kerja jam 08:00 pagi
 // Hanya Senin-Jumat agar Sales tidak terganggu di akhir pekan
