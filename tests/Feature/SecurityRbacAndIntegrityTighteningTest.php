@@ -20,25 +20,45 @@ class SecurityRbacAndIntegrityTighteningTest extends TestCase
         $this->seed(RolePermissionSeeder::class);
     }
 
-    public function test_leader_cannot_access_user_management_routes(): void
+    public function test_leader_and_admin_can_access_user_management_without_super_admin_escalation_and_sales_remains_forbidden(): void
     {
-        $leader = User::factory()->create(['role' => 'Leader']);
-        $admin = User::factory()->create(['role' => 'Admin']);
+        $leader = User::factory()->create(['role' => 'Leader', 'status' => 'Active']);
+        $admin = User::factory()->create(['role' => 'Admin', 'status' => 'Active']);
+        $sales = User::factory()->create(['role' => 'Sales Marketing', 'status' => 'Active']);
+        $superAdmin = User::factory()->create(['role' => 'Super Admin', 'status' => 'Active']);
 
-        // Leader mencoba akses halaman users -> 403 Forbidden
-        $response = $this->actingAs($leader)->get(route('users.index'));
-        $response->assertStatus(403);
-
-        // Leader mencoba create user -> 403 Forbidden
-        $createResponse = $this->actingAs($leader)->post(route('users.store'), [
-            'name' => 'Hacker User',
-            'email' => 'hacker@example.com',
-            'username' => 'hacker',
+        // Sales mencoba akses halaman users atau create user -> 403 Forbidden
+        $this->actingAs($sales)->get(route('users.index'))->assertStatus(403);
+        $this->actingAs($sales)->post(route('users.store'), [
+            'name'     => 'Unauthorized User',
+            'email'    => 'unauth@example.com',
+            'username' => 'unauth_user',
             'password' => 'secret12345',
-            'role' => 'Admin',
-            'status' => 'Active',
+            'role'     => 'Sales Marketing',
+            'status'   => 'Active',
+        ])->assertStatus(403);
+
+        // Leader diizinkan mengakses halaman users -> 200 OK & melihat menu sidebar User Management
+        $leaderIndex = $this->actingAs($leader)->get(route('users.index'));
+        $leaderIndex->assertStatus(200);
+        $leaderIndex->assertSee('User Management');
+
+        // Leader TIDAK boleh membuat akun Super Admin
+        $escalateRes = $this->actingAs($leader)->post(route('users.store'), [
+            'name'     => 'Fake Super',
+            'email'    => 'fakesuper@example.com',
+            'username' => 'fakesuper',
+            'password' => 'secret12345',
+            'role'     => 'Super Admin',
+            'status'   => 'Active',
         ]);
-        $createResponse->assertStatus(403);
+        $escalateRes->assertSessionHasErrors('role');
+        $this->assertDatabaseMissing('users', ['email' => 'fakesuper@example.com']);
+
+        // Leader TIDAK boleh menonaktifkan akun Super Admin
+        $deleteSuperRes = $this->actingAs($leader)->delete(route('users.destroy', $superAdmin));
+        $deleteSuperRes->assertSessionHas('error');
+        $this->assertNotSoftDeleted('users', ['id' => $superAdmin->id]);
 
         // Admin diizinkan akses halaman users -> 200 OK
         $adminResponse = $this->actingAs($admin)->get(route('users.index'));

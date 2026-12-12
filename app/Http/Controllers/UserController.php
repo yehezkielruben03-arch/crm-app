@@ -147,6 +147,10 @@ class UserController extends Controller
 
     public function migrateCustomers(Request $request, User $user)
     {
+        if (!$user->isSales()) {
+            return back()->with('error', 'Migrasi database klien hanya berlaku untuk akun Sales.');
+        }
+
         $request->validate([
             'new_sales_id' => [
                 'required',
@@ -298,6 +302,10 @@ class UserController extends Controller
 
     public function restore(User $user)
     {
+        if ($user->isSuperAdmin() && !auth()->user()->isSuperAdmin()) {
+            return back()->with('error', 'Akun Super Admin hanya dapat diaktifkan kembali oleh Super Admin.');
+        }
+
         $user->restore();
 
         return redirect()->route('users.index')->with('success', "Akun {$user->name} berhasil diaktifkan kembali.");

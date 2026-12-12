@@ -278,4 +278,46 @@ class UserCustomerMigrationTest extends TestCase
         $adminRes->assertSessionHasErrors('new_sales_id');
         $this->assertSame($this->oldSales->id, $cust->fresh()->sales_id);
     }
+
+    public function test_leader_can_view_and_execute_customer_migration_while_sales_is_forbidden(): void
+    {
+        $leader = User::create([
+            'name'     => 'Laras Leader',
+            'username' => 'laras_mig_test',
+            'email'    => 'laras_mig@pedia-group.jp',
+            'password' => Hash::make('password123'),
+            'role'     => 'Leader',
+            'status'   => 'Active',
+            'phone'    => '081234567893',
+        ]);
+
+        $cust = Customer::create([
+            'customer_type' => 'PT',
+            'company_name'  => 'PT Leader Migrasi',
+            'company_code'  => 'PTI202612120000010',
+            'status'        => Customer::STATUS_ACTIVE,
+            'sales_id'      => $this->oldSales->id,
+            'created_by'    => $this->admin->id,
+            'cp_name'       => 'PIC',
+            'ongkir_pedia'  => 50000,
+        ]);
+
+        // Sales dilarang mengakses edit user / migrasi
+        $this->actingAs($this->newSales)->get(route('users.edit', $this->oldSales))->assertStatus(403);
+        $this->actingAs($this->newSales)->post(route('users.migrate-customers', $this->oldSales), [
+            'new_sales_id' => $this->newSales->id,
+        ])->assertStatus(403);
+
+        // Leader bisa membuka edit sales & melihat panel Migrasi Database Klien serta melakukan migrasi
+        $editRes = $this->actingAs($leader)->get(route('users.edit', $this->oldSales));
+        $editRes->assertStatus(200);
+        $editRes->assertSee('Migrasi Database Klien');
+
+        $migrateRes = $this->actingAs($leader)->post(route('users.migrate-customers', $this->oldSales), [
+            'new_sales_id' => $this->newSales->id,
+        ]);
+        $migrateRes->assertRedirect();
+        $migrateRes->assertSessionHas('success');
+        $this->assertSame($this->newSales->id, $cust->fresh()->sales_id);
+    }
 }

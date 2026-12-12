@@ -194,8 +194,8 @@ Route::middleware('auth')->group(function () {
             ->only(['index', 'store']);
     });
 
-    // ─── User Management (Admin & Super Admin Only - Leader dilarang) ───
-    Route::middleware('role:Admin,Admin Purchase,Super Admin')->group(function () {
+    // ─── User Management (Admin, Super Admin, & Leader) ───
+    Route::middleware('role:Admin,Admin Purchase,Super Admin,Leader')->group(function () {
         Route::get('/users', [UserController::class, 'index'])->name('users.index');
         Route::get('/users/create', [UserController::class, 'create'])->name('users.create');
         Route::post('/users', [UserController::class, 'store'])->name('users.store');
