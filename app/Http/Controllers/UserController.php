@@ -2,8 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Customer;
+use App\Models\PurchaseOrder;
+use App\Models\Quotation;
+use App\Models\Rfq;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
@@ -142,30 +148,135 @@ class UserController extends Controller
     public function migrateCustomers(Request $request, User $user)
     {
         $request->validate([
-            'new_sales_id' => 'required|exists:users,id'
+            'new_sales_id' => [
+                'required',
+                'integer',
+                Rule::exists('users', 'id')->where(function ($query) use ($user) {
+                    $query->where('id', '!=', $user->id)
+                        ->whereIn('role', ['Sales', 'Sales Marketing'])
+                        ->where('status', 'Active')
+                        ->whereNull('deleted_at');
+                }),
+            ],
+        ], [
+            'new_sales_id.required' => 'Silakan pilih Sales pengganti terlebih dahulu.',
+            'new_sales_id.exists'   => 'Sales pengganti harus merupakan akun Sales yang aktif dan berbeda dari akun asal.',
         ]);
 
         $newSales = User::findOrFail($request->new_sales_id);
 
-        // Pindahkan semua customer dari sales lama ke sales baru
-        $count = \App\Models\Customer::where('sales_id', $user->id)->update([
-            'sales_id' => $newSales->id
-        ]);
+        $excludedRfqStatuses = [
+            Rfq::STATUS_GOAL,
+            'Goal',
+            'goal',
+            Rfq::STATUS_CANCELLED,
+            'cancelled',
+        ];
 
-        // Pindahkan juga RFQ aktif (belum cancel) milik sales lama ke sales baru
-        $rfqCount = \App\Models\Rfq::where('sales_id', $user->id)
-            ->whereNotIn('status', [\App\Models\Rfq::STATUS_CANCELLED])
-            ->update([
+        [$customerCount, $rfqCount, $poCount] = DB::transaction(function () use ($user, $newSales, $excludedRfqStatuses) {
+            // 1. Pindahkan semua database customer milik sales lama ke sales baru
+            $customerCount = Customer::where('sales_id', $user->id)->update([
                 'sales_id' => $newSales->id,
+            ]);
+
+            // 2. Pindahkan HANYA RFQ yang masih berjalan (Pending / Quotation / PO Pending),
+            //    kunci RFQ historis yang sudah GOAL atau Cancelled tetap atas nama Sales lama.
+            $activeRfqQuery = Rfq::where('sales_id', $user->id)
+                ->whereNotIn('status', $excludedRfqStatuses);
+
+            $activeRfqIds = (clone $activeRfqQuery)->pluck('id');
+
+            $rfqCount = $activeRfqQuery->update([
+                'sales_id'   => $newSales->id,
                 'sales_name' => $newSales->name,
             ]);
 
-        // Pindahkan juga PurchaseOrder aktif milik sales lama ke sales baru
-        \App\Models\PurchaseOrder::where('sales_id', $user->id)->update([
-            'sales_id' => $newSales->id,
-        ]);
+            // 3. Pindahkan Quotation yang terhubung ke RFQ berjalan tersebut (atau draf tanpa RFQ)
+            Quotation::where('sales_id', $user->id)
+                ->where(function ($q) use ($activeRfqIds) {
+                    if ($activeRfqIds->isNotEmpty()) {
+                        $q->whereIn('rfq_id', $activeRfqIds)->orWhereNull('rfq_id');
+                    } else {
+                        $q->whereNull('rfq_id');
+                    }
+                })
+                ->update([
+                    'sales_id' => $newSales->id,
+                ]);
 
-        return redirect()->back()->with('success', "Berhasil memigrasikan {$count} database pelanggan dan {$rfqCount} RFQ aktif ke {$newSales->name}.");
+            // 4. Pindahkan HANYA PurchaseOrder yang masih berjalan (Pending / Revisi),
+            //    kunci PO historis yang sudah Goal / Tidak Goal tetap tercatat atas nama Sales lama untuk audit & export.
+            $poCount = PurchaseOrder::where('sales_id', $user->id)
+                ->whereIn('status', [PurchaseOrder::STATUS_PENDING, PurchaseOrder::STATUS_REVISI])
+                ->where(function ($q) use ($excludedRfqStatuses) {
+                    $q->whereNull('rfq_id')
+                        ->orWhereHas('rfq', fn ($rq) => $rq->withTrashed()->whereNotIn('status', $excludedRfqStatuses));
+                })
+                ->update([
+                    'sales_id' => $newSales->id,
+                ]);
+
+            return [$customerCount, $rfqCount, $poCount];
+        });
+
+        $this->clearDashboardCacheForSales([$user->id, $newSales->id]);
+
+        return redirect()->back()->with(
+            'success',
+            "Berhasil memigrasikan {$customerCount} database pelanggan, {$rfqCount} RFQ berjalan, dan {$poCount} PO berjalan ke {$newSales->name}. Data PO/RFQ yang sudah GOAL tetap terjaga atas nama {$user->name} untuk keakuratan audit omset."
+        );
+    }
+
+    /**
+     * Bersihkan cache dashboard untuk daftar sales terdampak beserta cache global admin & analytics.
+     *
+     * @param array<int, int|null> $salesIds
+     */
+    private function clearDashboardCacheForSales(array $salesIds): void
+    {
+        $ym = now()->format('Y-m');
+        $currFilterKey = now()->startOfMonth()->format('Ymd') . '_' . now()->endOfMonth()->format('Ymd');
+
+        foreach (array_unique(array_filter($salesIds)) as $salesId) {
+            Cache::forget('dash:cust_stats:' . $salesId);
+            Cache::forget('dash:rfq_stats:' . $salesId);
+            Cache::forget('dash:quo_stats:' . $salesId);
+            Cache::forget('dash:cust_health:' . $salesId);
+            Cache::forget('dash:po_stats:' . $salesId);
+            Cache::forget('dash:rev:' . $salesId . ':' . $ym);
+            Cache::forget('dash:goal_cnt:' . $salesId . ':' . $ym);
+            Cache::forget('dash:stats:' . $salesId . ':' . $ym);
+            Cache::forget("dash:rev:{$salesId}:{$currFilterKey}");
+            Cache::forget("dash:goal_cnt:{$salesId}:{$currFilterKey}");
+            Cache::forget("dash:stats:{$salesId}:{$currFilterKey}");
+            Cache::forget("dash:pipeline:{$salesId}:{$currFilterKey}");
+            Cache::forget('dash:pipeline:' . $salesId);
+            Cache::forget('dash:chart:' . $salesId);
+            Cache::forget('dash:recent:' . $salesId);
+            Cache::forget("dash:recent_goal:{$salesId}");
+            Cache::forget('dash:recent_quo:' . $salesId);
+        }
+
+        Cache::forget('dash:admin:quo_global');
+        Cache::forget('dash:admin:global');
+        Cache::forget('dash:admin:total_rfq');
+        Cache::forget('dash:admin:total_rfq_items');
+        Cache::forget('dash:admin:action_queue');
+        Cache::forget('dash:admin:conversion');
+        Cache::forget('dash:admin:rev:' . $ym);
+        Cache::forget("dash:admin:rev:{$currFilterKey}");
+        Cache::forget("dash:admin:pipeline:{$currFilterKey}");
+        Cache::forget('dash:admin:pipeline');
+        Cache::forget("dash:admin:goal_cnt:{$currFilterKey}");
+        Cache::forget('dash:admin:chart');
+        Cache::forget('dash:admin:perf:' . $ym);
+        Cache::forget("dash:admin:perf:{$currFilterKey}");
+        Cache::forget('dash:admin:recent_quo');
+        Cache::forget('dash:admin:recent');
+        Cache::forget('analytics:customer_stats');
+        Cache::forget('analytics:pending_review_count');
+        Cache::forget('analytics:revenue_this_month');
+        Cache::forget('analytics:monthly_revenue');
     }
 
 

@@ -187,7 +187,7 @@
                     Migrasi Database Klien
                 </div>
                 <p class="text-sm mt-2 leading-relaxed" style="color: #9f1239;">
-                    Fitur ini digunakan apabila <b>{{ $user->name }}</b> resign atau dinonaktifkan. Anda bisa memindahkan seluruh klien miliknya ke Sales lain.
+                    Fitur ini digunakan apabila <b>{{ $user->name }}</b> resign atau dinonaktifkan. Anda bisa memindahkan seluruh klien serta RFQ/PO yang masih berjalan ke Sales lain. Data closing/PO yang sudah <b>GOAL</b> tetap tercatat atas nama {{ $user->name }} demi akurasi audit omset.
                 </p>
             </div>
             
@@ -202,6 +202,7 @@
                     @csrf
                     <label class="block text-sm font-semibold mb-2" style="color: var(--text-primary);">Pilih Sales Pengganti:</label>
                     <x-custom-select name="new_sales_id" placeholder="Pilih Sales" min-width="100%" :options="collect(['' => 'Pilih Sales'])->union($activeSales->mapWithKeys(fn($s) => [$s->id => $s->name . ' (' . $s->customers()->count() . ' Klien)']))" />
+                    @error('new_sales_id')<p class="mt-1 text-xs" style="color: var(--accent-rose);">{{ $message }}</p>@enderror
                     
                     <button type="submit"
                         class="w-full flex items-center justify-center gap-2 py-2.5 mt-4 text-sm font-medium text-white rounded-xl transition-all hover:-translate-y-0.5"
